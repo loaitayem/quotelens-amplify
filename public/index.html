@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' *.amazonaws.com *.amazoncognito.com; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>QuoteLens — Scope, Margin &amp; Tamper-Evident Client Approval Workbench</title>
+  <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to workspace</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">QL</div>
+        <div>
+          <h1 class="brand-title">QuoteLens</h1>
+          <p class="brand-sub">Scope, Margin, Deposit &amp; Client Approval Workbench</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <span id="mode-badge" class="badge badge-info" title="Runtime persistence mode">Local Demo Mode · $0 Free Tier</span>
+        <div class="template-bar" role="group" aria-label="Quote templates">
+          <button type="button" class="btn btn-ghost btn-sm" data-template="webapp-mvp">Web App MVP</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-template="data-audit">Data Audit</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-template="brand-landing">Brand Sprint</button>
+          <button type="button" id="btn-new-quote" class="btn btn-secondary btn-sm">+ New</button>
+        </div>
+        <select id="saved-quotes-select" class="select-compact" aria-label="Saved quotes"></select>
+        <button type="button" id="btn-theme-toggle" class="btn btn-ghost btn-sm" aria-label="Toggle light or dark theme">Light Mode</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="shared-mode-banner" class="shared-banner hidden" role="status" aria-live="polite">
+    <div class="shared-banner-inner">
+      <span id="shared-banner-text">Viewing shared client approval link.</span>
+      <div class="shared-banner-actions">
+        <button type="button" id="btn-import-shared" class="btn btn-primary btn-sm">Import Into Studio</button>
+        <button type="button" id="btn-exit-shared" class="btn btn-ghost btn-sm">Exit Link Preview</button>
+      </div>
+    </div>
+  </div>
+
+  <main id="main-content" class="container">
+    <section class="kpi-strip" aria-label="Live Quote Financials">
+      <article class="kpi-card">
+        <span class="kpi-label">Client Total</span>
+        <strong id="kpi-total" class="kpi-value">$0.00</strong>
+        <span id="kpi-total-sub" class="kpi-sub">0¢ milestone drift</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Net Revenue (Ex-Tax)</span>
+        <strong id="kpi-net-rev" class="kpi-value">$0.00</strong>
+        <span id="kpi-cost-sub" class="kpi-sub">Cost: $0.00</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Gross Margin</span>
+        <strong id="kpi-margin" class="kpi-value">0.00%</strong>
+        <span id="kpi-margin-badge" class="badge badge-ok">Healthy</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Overrun Buffer</span>
+        <strong id="kpi-overrun" class="kpi-value">0.0h</strong>
+        <span id="kpi-breakeven" class="kpi-sub">Break-even: 0.0h</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Scope Lock (SHA-256)</span>
+        <strong id="kpi-hash" class="kpi-value mono">--------</strong>
+        <span id="kpi-status" class="kpi-sub">Status: DRAFT</span>
+      </article>
+    </section>
+
+    <div id="toast-bar" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <nav class="tabs" role="tablist" aria-label="QuoteLens sections">
+      <button type="button" role="tab" id="tab-btn-builder" aria-selected="true" aria-controls="panel-builder" data-tab="builder" class="tab-btn active">
+        1. Scope &amp; Margin Builder
+      </button>
+      <button type="button" role="tab" id="tab-btn-milestones" aria-selected="false" aria-controls="panel-milestones" data-tab="milestones" class="tab-btn">
+        2. Milestone &amp; Deposit Schedule
+      </button>
+      <button type="button" role="tab" id="tab-btn-approval" aria-selected="false" aria-controls="panel-approval" data-tab="approval" class="tab-btn">
+        3. Client Approval Preview
+      </button>
+      <button type="button" role="tab" id="tab-btn-export" aria-selected="false" aria-controls="panel-export" data-tab="export" class="tab-btn">
+        4. Export (CSV / MD / JSON)
+      </button>
+    </nav>
+
+    <!-- PANEL 1: SCOPE & MARGIN BUILDER -->
+    <section id="panel-builder" role="tabpanel" aria-labelledby="tab-btn-builder" class="panel active">
+      <div class="panel-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2>Engagement Parameters</h2>
+            <button type="button" id="btn-save-quote" class="btn btn-primary btn-sm">Save Quote</button>
+          </div>
+          <div class="form-grid">
+            <label class="field">
+              <span>Quote Code</span>
+              <input id="input-quote-code" type="text" maxlength="40" autocomplete="off">
+            </label>
+            <label class="field field-span-2">
+              <span>Project Title</span>
+              <input id="input-title" type="text" maxlength="120" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Client Organization</span>
+              <input id="input-client-name" type="text" maxlength="100" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Client Email</span>
+              <input id="input-client-email" type="email" maxlength="120" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Currency</span>
+              <select id="input-currency">
+                <option value="USD">USD ($)</option>
+                <option value="EUR">EUR</option>
+                <option value="GBP">GBP</option>
+                <option value="CAD">CAD</option>
+                <option value="AUD">AUD</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Contingency Risk Buffer (%)</span>
+              <input id="input-contingency" type="number" min="0" max="100" step="0.5">
+            </label>
+            <label class="field">
+              <span>Pre-Tax Discount</span>
+              <input id="input-discount" type="number" min="0" step="10">
+            </label>
+            <label class="field">
+              <span>Tax Rate (%)</span>
+              <input id="input-tax" type="number" min="0" max="50" step="0.25">
+            </label>
+            <label class="field">
+              <span>Target Gross Margin (%)</span>
+              <input id="input-target-margin" type="number" min="0" max="95" step="1">
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Exact-Cent Pricing Waterfall</h2>
+            <span id="waterfall-health" class="badge badge-ok">Healthy Margin</span>
+          </div>
+          <dl id="waterfall-list" class="waterfall-list"></dl>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Deliverables &amp; Internal Cost Guardrails</h2>
+            <p class="muted">Internal cost rates stay private to your studio and are stripped from client share links and Markdown proposals.</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-add-hourly" class="btn btn-secondary btn-sm">+ Hourly Line</button>
+            <button type="button" id="btn-add-fixed" class="btn btn-secondary btn-sm">+ Fixed Deliverable</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Deliverable</th>
+                <th>Category</th>
+                <th>Mode</th>
+                <th>Hours</th>
+                <th>Bill Rate / Fixed</th>
+                <th>Internal Cost Rate / Fixed</th>
+                <th class="num">Client Price</th>
+                <th class="num">Margin</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="scope-items-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 2: MILESTONE & DEPOSIT SCHEDULE -->
+    <section id="panel-milestones" role="tabpanel" aria-labelledby="tab-btn-milestones" class="panel hidden">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Deposit &amp; Milestone Payment Schedule</h2>
+            <p class="muted">Integer-cent allocation guarantees every installment sums to the exact Client Total with zero 1¢ drift.</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-ghost btn-sm" data-preset="40-30-30">40 / 30 / 30</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-preset="50-25-25">50 / 25 / 25</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-preset="50-50">50 / 50</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-preset="thirds">33.34 / 33.33 / 33.33</button>
+            <button type="button" id="btn-add-milestone" class="btn btn-secondary btn-sm">+ Add Milestone</button>
+          </div>
+        </div>
+
+        <div id="milestone-validation" class="alert alert-ok" role="status">
+          <span id="milestone-validation-text">Split sum: 100.00% — exact-cent conservation verified.</span>
+          <button type="button" id="btn-balance-milestones" class="btn btn-secondary btn-sm hidden">Auto-Balance Last Milestone</button>
+        </div>
+
+        <div id="milestone-bar" class="milestone-bar" aria-label="Visual milestone proportion bar"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Milestone Label</th>
+                <th>Payment Trigger</th>
+                <th>Split (%)</th>
+                <th class="num">Exact Amount</th>
+                <th class="num">Remainder Adj.</th>
+                <th class="num">Cumulative</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="milestones-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 3: CLIENT APPROVAL PREVIEW -->
+    <section id="panel-approval" role="tabpanel" aria-labelledby="tab-btn-approval" class="panel hidden">
+      <div class="panel-grid">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Client-Facing Proposal Preview</h2>
+              <p class="muted">Zero internal cost or margin fields exposed to the client.</p>
+            </div>
+            <span id="client-preview-code" class="badge badge-neutral">QL-2026-101</span>
+          </div>
+          <div id="client-preview-body" class="client-preview"></div>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <div class="card-header">
+              <h2>Tamper-Evident Share Link</h2>
+              <span id="tamper-status-badge" class="badge badge-info">Awaiting Decision</span>
+            </div>
+            <p class="muted">Every link embeds a canonical SHA-256 Scope Lock digest. Editing even $0.01 after approval flags a tamper alert.</p>
+            <div class="hash-box">
+              <span class="kpi-label">Active SHA-256 Scope Lock</span>
+              <code id="approval-scope-hash" class="mono break-all"></code>
+            </div>
+            <div class="share-link-row">
+              <input id="share-link-output" type="text" readonly aria-label="Generated shareable client approval link">
+              <button type="button" id="btn-generate-link" class="btn btn-primary btn-sm">Generate Link</button>
+              <button type="button" id="btn-copy-link" class="btn btn-secondary btn-sm">Copy</button>
+              <button type="button" id="btn-open-hash" class="btn btn-ghost btn-sm">Preview Hash</button>
+            </div>
+            <div id="tamper-alert-box" class="alert alert-info hidden" role="status"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Record Client Decision Receipt</h2>
+            </div>
+            <form id="approval-form" class="form-grid">
+              <label class="field">
+                <span>Reviewer Full Name</span>
+                <input id="input-reviewer-name" type="text" required placeholder="e.g., Jordan Patel" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Reviewer Email</span>
+                <input id="input-reviewer-email" type="email" placeholder="jordan@client-company.example" autocomplete="off">
+              </label>
+              <label class="field field-span-2">
+                <span>Decision</span>
+                <select id="input-decision">
+                  <option value="APPROVED">APPROVED — Lock Scope &amp; Authorize Kickoff Deposit</option>
+                  <option value="CHANGES_REQUESTED">CHANGES_REQUESTED — Request Scope Revision</option>
+                </select>
+              </label>
+              <label class="field field-span-2">
+                <span>Decision Note</span>
+                <textarea id="input-decision-note" rows="2" placeholder="Optional sign-off note or requested revision..."></textarea>
+              </label>
+              <div class="field field-span-2">
+                <button type="submit" id="btn-submit-approval" class="btn btn-primary">Sign &amp; Bind to Current SHA-256 Hash</button>
+              </div>
+            </form>
+
+            <div class="audit-section">
+              <h3>Recorded Approval Ledger</h3>
+              <ul id="approval-history-list" class="audit-list"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 4: EXPORT -->
+    <section id="panel-export" role="tabpanel" aria-labelledby="tab-btn-export" class="panel hidden">
+      <div class="panel-grid">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Export Center</h2>
+              <p class="muted">RFC-4180 CSV (formula-operator neutralized), client-ready Markdown SOW, and canonical JSON snapshot.</p>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-secondary btn-sm export-format-btn active" data-export-format="csv">RFC-4180 CSV</button>
+              <button type="button" class="btn btn-ghost btn-sm export-format-btn" data-export-format="markdown">Markdown SOW</button>
+              <button type="button" class="btn btn-ghost btn-sm export-format-btn" data-export-format="json">Canonical JSON</button>
+            </div>
+          </div>
+
+          <div class="btn-row export-actions">
+            <button type="button" id="btn-download-export" class="btn btn-primary btn-sm">Download File</button>
+            <button type="button" id="btn-copy-export" class="btn btn-secondary btn-sm">Copy to Clipboard</button>
+            <span id="export-meta" class="muted"></span>
+          </div>
+
+          <pre id="export-preview" class="code-preview" aria-label="Export file preview"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>AWS Amplify Gen 2 Deployment Readiness</h2>
+            <span class="badge badge-ok">$0 Free Tier</span>
+          </div>
+          <p id="amplify-mode-detail" class="muted"></p>
+          <ul class="check-list">
+            <li><strong>Amplify Hosting:</strong> Static build via <code>amplify.yml</code> (1,000 build min/mo, 15 GB served/mo — 12-month Free Tier).</li>
+            <li><strong>Amplify Auth (Cognito):</strong> Email sign-in in <code>amplify/auth/resource.ts</code> (10,000 MAUs Free Tier, Essentials/Lite).</li>
+            <li><strong>Amplify Data (AppSync + DynamoDB):</strong> Owner-scoped Quotes, ScopeItems &amp; Milestones plus client ApprovalRecords in <code>amplify/data/resource.ts</code> (25 GB DynamoDB Always Free storage; on-demand capacity).</li>
+            <li><strong>Zero-Auth Demo Mode:</strong> The live static workbench runs local-first immediately with zero login friction; cloud sync activates when a bundled Amplify Data client is wired.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>QuoteLens v1.1 · Exact Integer-Cent Arithmetic · Zero External Runtime Dependencies</span>
+      <span>MIT License · Built for AWS Amplify Gen 2 Free Tier</span>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

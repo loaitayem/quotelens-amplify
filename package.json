@@ -1,0 +1,24 @@
+{
+  "name": "quotelens",
+  "version": "1.0.0",
+  "description": "Scope, margin, deposit-milestone, and tamper-evident client approval workbench for agencies and technical studios on AWS Amplify Gen 2.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "node scripts/serve-local.mjs",
+    "build": "node scripts/build-static.mjs",
+    "test": "node --test test/*.test.mjs",
+    "verify:browser": "node scripts/verify-chrome.mjs"
+  },
+  "dependencies": {
+    "aws-amplify": "^6.12.0"
+  },
+  "devDependencies": {
+    "@aws-amplify/backend": "^1.13.0",
+    "@aws-amplify/backend-cli": "^1.4.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
