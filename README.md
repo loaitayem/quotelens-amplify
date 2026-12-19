@@ -12,7 +12,7 @@ Small agencies, independent contractors, and engineering studios routinely quote
 
 1. **Silent Margin Erosion:** Mixing hourly roles and fixed deliverables without live internal-cost guardrails hides unprofitable work until mid-sprint.
 2. **Rounding & Deposit Drift:** Floating-point percentage splits (`40% / 30% / 30%` or thirds) produce `$0.01` invoice mismatches that undermine client trust and break accounting reconciliation.
-3. **Unverifiable Scope Changes:** Emailing static PDFs leaves no cryptographic proof of which scope version a client approved when change requests arrive weeks later.
+3. **Unverifiable Scope Changes:** Emailing static PDFs leaves no clear record of which scope version a client approved when change requests arrive weeks later.
 
 **QuoteLens** solves all three in a fast, zero-dependency web workbench with an AWS Amplify Hosting + Gen 2 backend definition (`Cognito` + `AppSync` + `DynamoDB`) and an instant zero-login Local Demo mode so clients and reviewers can test every workflow immediately.
 

@@ -272,7 +272,7 @@ async function run() {
       return { shareUrl, verifiedBadge, tamperedBadge };
     })()`);
     assert.ok(approvalFlow.shareUrl.includes('#quote='));
-    assert.equal(approvalFlow.verifiedBadge, 'SCOPE LOCK VERIFIED');
+    assert.equal(approvalFlow.verifiedBadge, 'APPROVAL MATCHES THIS QUOTE');
     assert.equal(approvalFlow.tamperedBadge, 'TAMPER / DRIFT DETECTED');
 
     // 5. Export tab: verify CSV + Markdown + JSON outputs

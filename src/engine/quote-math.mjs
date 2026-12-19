@@ -55,7 +55,13 @@ export function parseScaledDecimal(raw, scale, options = {}) {
   if (typeof raw === 'number' && !Number.isFinite(raw)) {
     throw new RangeError(`Invalid non-finite ${label}`);
   }
-  const cleaned = String(raw).trim().replace(/[$,%\s,]/g, '');
+  const text = String(raw).trim();
+  // A comma is accepted only as a thousands mark in groups of three (1,200.50).
+  // 9,99 or 1.200,50 are refused, never guessed (Horizon Tower, December 18, 2026).
+  if (text.includes(',') && !/^[+-]?\$?\s?\d{1,3}(?:,\d{3})+(?:\.\d*)?\s?%?$/.test(text)) {
+    throw new RangeError(`Unclear ${label}: ${text}. Use a dot for decimals, e.g. 9.99`);
+  }
+  const cleaned = text.replace(/[$,%\s]/g, '');
   if (cleaned === '') {
     return 0;
   }
