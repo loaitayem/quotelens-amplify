@@ -694,3 +694,10 @@ input:focus, select:focus, textarea:focus, button:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+input[aria-invalid="true"] { outline: 2px solid #b42318; outline-offset: 1px; }
+.amount-warning { display: block; color: #b42318; font-size: 0.8rem; margin-top: 0.25rem; }
+.amount-warning[hidden] { display: none; }
+
+/* Safari counts the hidden part of a long saved-quote name as page width on phones. */
+.select-compact { overflow: hidden; }

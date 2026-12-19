@@ -128,19 +128,19 @@
             </label>
             <label class="field">
               <span>Contingency Risk Buffer (%)</span>
-              <input id="input-contingency" type="number" min="0" max="100" step="0.5">
+              <input id="input-contingency" type="text" inputmode="decimal" autocomplete="off">
             </label>
             <label class="field">
               <span>Pre-Tax Discount</span>
-              <input id="input-discount" type="number" min="0" step="10">
+              <input id="input-discount" type="text" inputmode="decimal" autocomplete="off">
             </label>
             <label class="field">
               <span>Tax Rate (%)</span>
-              <input id="input-tax" type="number" min="0" max="50" step="0.25">
+              <input id="input-tax" type="text" inputmode="decimal" autocomplete="off">
             </label>
             <label class="field">
               <span>Target Gross Margin (%)</span>
-              <input id="input-target-margin" type="number" min="0" max="95" step="1">
+              <input id="input-target-margin" type="text" inputmode="decimal" autocomplete="off">
             </label>
           </div>
         </div>
@@ -249,7 +249,7 @@
               <h2>Tamper-Evident Share Link</h2>
               <span id="tamper-status-badge" class="badge badge-info">Awaiting Decision</span>
             </div>
-            <p class="muted">Every link embeds a canonical SHA-256 Scope Lock digest. Editing even $0.01 after approval flags a tamper alert.</p>
+            <p class="muted">Every link carries a SHA-256 checksum of the quote, so a link edited by hand shows a tamper warning. It does not prove who made the link, and an approval is kept only in the browser that recorded it.</p>
             <div class="hash-box">
               <span class="kpi-label">Active SHA-256 Scope Lock</span>
               <code id="approval-scope-hash" class="mono break-all"></code>

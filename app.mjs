@@ -199,7 +199,8 @@ function renderScopeItemsTable() {
     const tdHours = createEl('td');
     if (item.pricingMode === 'HOURLY') {
       const hoursInput = createEl('input');
-      hoursInput.type = 'number';
+      hoursInput.type = 'text';
+    hoursInput.inputMode = 'decimal';
       hoursInput.min = '0';
       hoursInput.step = '0.5';
       hoursInput.value = tenthsToInputValue(item.hoursTenths);
@@ -208,8 +209,8 @@ function renderScopeItemsTable() {
         try {
           item.hoursTenths = parseHoursToTenths(e.target.value || '0');
           recomputeAndRenderDynamic();
-        } catch {
-          // Ignore intermediate invalid typing
+        } catch (err) {
+          e.target.dataset.amountError = err.message;
         }
       });
       tdHours.appendChild(hoursInput);
@@ -221,7 +222,8 @@ function renderScopeItemsTable() {
     // Bill Rate / Fixed Bill
     const tdBill = createEl('td');
     const billInput = createEl('input');
-    billInput.type = 'number';
+    billInput.type = 'text';
+    billInput.inputMode = 'decimal';
     billInput.min = '0';
     billInput.step = '5';
     billInput.value = centsToInputValue(item.pricingMode === 'HOURLY' ? item.billRateCents : item.fixedBillCents);
@@ -235,8 +237,8 @@ function renderScopeItemsTable() {
           item.fixedBillCents = cents;
         }
         recomputeAndRenderDynamic();
-      } catch {
-        // Ignore intermediate invalid typing
+      } catch (err) {
+        e.target.dataset.amountError = err.message;
       }
     });
     tdBill.appendChild(billInput);
@@ -244,7 +246,8 @@ function renderScopeItemsTable() {
     // Cost Rate / Fixed Cost
     const tdCost = createEl('td');
     const costInput = createEl('input');
-    costInput.type = 'number';
+    costInput.type = 'text';
+    costInput.inputMode = 'decimal';
     costInput.min = '0';
     costInput.step = '5';
     costInput.value = centsToInputValue(item.pricingMode === 'HOURLY' ? item.costRateCents : item.fixedCostCents);
@@ -258,8 +261,8 @@ function renderScopeItemsTable() {
           item.fixedCostCents = cents;
         }
         recomputeAndRenderDynamic();
-      } catch {
-        // Ignore intermediate invalid typing
+      } catch (err) {
+        e.target.dataset.amountError = err.message;
       }
     });
     tdCost.appendChild(costInput);
@@ -320,7 +323,8 @@ function renderMilestonesTable() {
 
     const tdPct = createEl('td');
     const pctInput = createEl('input');
-    pctInput.type = 'number';
+    pctInput.type = 'text';
+    pctInput.inputMode = 'decimal';
     pctInput.min = '0';
     pctInput.max = '100';
     pctInput.step = '0.01';
@@ -330,8 +334,8 @@ function renderMilestonesTable() {
       try {
         ms.percentBps = parsePercentToBps(e.target.value || '0');
         recomputeAndRenderDynamic();
-      } catch {
-        // Ignore intermediate invalid typing
+      } catch (err) {
+        e.target.dataset.amountError = err.message;
       }
     });
     tdPct.appendChild(pctInput);
@@ -539,9 +543,9 @@ async function renderApprovalStatusAndLedger() {
 
   if (check.valid) {
     badge.className = latest.decision === 'APPROVED' ? 'badge badge-ok' : 'badge badge-warn';
-    badge.textContent = latest.decision === 'APPROVED' ? 'SCOPE LOCK VERIFIED' : 'CHANGES REQUESTED';
+    badge.textContent = latest.decision === 'APPROVED' ? 'APPROVAL MATCHES THIS QUOTE' : 'CHANGES REQUESTED';
     alertBox.className = latest.decision === 'APPROVED' ? 'alert alert-ok' : 'alert alert-warn';
-    alertBox.textContent = `Latest ${latest.decision} receipt by ${latest.reviewerName} cryptographically matches the current SHA-256 Scope Lock.`;
+    alertBox.textContent = `Latest ${latest.decision} receipt, signed as ${latest.reviewerName}, matches this quote's SHA-256 checksum. It does not show who typed the name.`;
   } else {
     badge.className = 'badge badge-danger';
     badge.textContent = 'TAMPER / DRIFT DETECTED';
@@ -669,7 +673,7 @@ async function applyHashIfPresent() {
   state.sharedPreviewMode = true;
   byId('shared-mode-banner').classList.remove('hidden');
   byId('shared-banner-text').textContent = decoded.integrityValid
-    ? `Client Review Link Verified (SHA-256 ${decoded.recomputedScopeHash.slice(0, 12)}…) — Internal studio costs excluded.`
+    ? `Link intact: this quote matches its checksum (SHA-256 ${decoded.recomputedScopeHash.slice(0, 12)}…). Anyone can make a new link, so this does not show who made it. Internal studio costs excluded.`
     : 'WARNING: Share link payload failed SHA-256 integrity verification (tamper detected)!';
   await loadQuoteIntoEditor(decoded.quote, { switchToTab: 'approval' });
   return true;
@@ -757,25 +761,25 @@ function wireEvents() {
     try {
       state.quote.contingencyBps = Math.min(10000, parsePercentToBps(e.target.value || '0'));
       recomputeAndRenderDynamic();
-    } catch { /* ignore */ }
+    } catch (err) { e.target.dataset.amountError = err.message; }
   });
   byId('input-discount').addEventListener('input', (e) => {
     try {
       state.quote.discountCents = parseDollarsToCents(e.target.value || '0');
       recomputeAndRenderDynamic();
-    } catch { /* ignore */ }
+    } catch (err) { e.target.dataset.amountError = err.message; }
   });
   byId('input-tax').addEventListener('input', (e) => {
     try {
       state.quote.taxBps = Math.min(5000, parsePercentToBps(e.target.value || '0'));
       recomputeAndRenderDynamic();
-    } catch { /* ignore */ }
+    } catch (err) { e.target.dataset.amountError = err.message; }
   });
   byId('input-target-margin').addEventListener('input', (e) => {
     try {
       state.quote.targetMarginBps = Math.min(9500, parsePercentToBps(e.target.value || '0'));
       recomputeAndRenderDynamic();
-    } catch { /* ignore */ }
+    } catch (err) { e.target.dataset.amountError = err.message; }
   });
 
   // Save quote
@@ -1062,3 +1066,73 @@ async function init() {
 }
 
 init();
+
+// Amounts are typed as text so that 9,99 reaches the engine and is refused with a visible note,
+// instead of the browser's number box silently reading it as 999 (December 18, 2026).
+// While a box holds an unclear amount, the quote keeps the value the box had when it was entered
+// (not a half-typed one), and saving, sharing, signing and export wait until it is fixed.
+const amountAtFocus = new WeakMap();
+let replayingAmount = false;
+const isAmountBox = (t) => t instanceof HTMLInputElement && t.inputMode === 'decimal';
+document.addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (isAmountBox(t) && t.getAttribute('aria-invalid') !== 'true') amountAtFocus.set(t, t.value);
+});
+document.addEventListener('input', (e) => {
+  if (isAmountBox(e.target)) delete e.target.dataset.amountError;
+}, true);
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (replayingAmount || !isAmountBox(t)) return;
+  const msg = t.dataset.amountError || '';
+  let kept = '';
+  if (msg) {
+    const typed = t.value;
+    kept = amountAtFocus.has(t) ? amountAtFocus.get(t) : '';
+    replayingAmount = true;
+    try {
+      t.value = kept;
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally {
+      t.value = typed;
+      replayingAmount = false;
+    }
+  }
+  t.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  t.setCustomValidity(msg);
+  let note = t.nextElementSibling;
+  if (!note || !note.classList.contains('amount-warning')) {
+    note = document.createElement('small');
+    note.className = 'amount-warning';
+    note.setAttribute('role', 'status');
+    t.insertAdjacentElement('afterend', note);
+  }
+  note.textContent = msg ? `${msg}. Until it is fixed, the quote keeps ${kept || '0'}.` : '';
+  note.hidden = !msg;
+});
+const HELD_WHILE_UNCLEAR = ['btn-save-quote', 'btn-generate-link', 'btn-copy-link', 'btn-open-hash',
+  'btn-submit-approval', 'btn-download-export', 'btn-copy-export', 'btn-balance-milestones'];
+document.addEventListener('click', (e) => {
+  const btn = e.target instanceof Element ? e.target.closest('button') : null;
+  if (!btn || !HELD_WHILE_UNCLEAR.includes(btn.id)) return;
+  const unclear = document.querySelector('input[inputmode="decimal"][aria-invalid="true"]');
+  if (!unclear) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const name = unclear.getAttribute('aria-label')
+    || unclear.closest('label')?.querySelector('span')?.textContent?.trim() || 'an amount';
+  let held = btn.nextElementSibling;
+  if (!held || !held.classList.contains('amount-held')) {
+    held = document.createElement('small');
+    held.className = 'amount-warning amount-held';
+    held.setAttribute('role', 'alert');
+    btn.insertAdjacentElement('afterend', held);
+  }
+  held.hidden = false;
+  held.textContent = `Not done: "${unclear.value}" in ${name} is unclear. Fix it first (use a dot for decimals).`;
+  if (unclear.offsetParent) { unclear.focus(); unclear.reportValidity(); }
+}, true);
+document.addEventListener('input', () => {
+  if (document.querySelector('input[inputmode="decimal"][aria-invalid="true"]')) return;
+  document.querySelectorAll('.amount-held').forEach((n) => { n.hidden = true; });
+});
