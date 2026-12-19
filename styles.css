@@ -701,3 +701,12 @@ input[aria-invalid="true"] { outline: 2px solid #b42318; outline-offset: 1px; }
 
 /* Safari counts the hidden part of a long saved-quote name as page width on phones. */
 .select-compact { overflow: hidden; }
+
+
+/* Keep long decision labels and preformatted exports inside their own panels. */
+#input-decision { overflow: hidden; }
+@media (max-width: 720px) {
+  #panel-approval .panel-grid > *,
+  #panel-export .panel-grid > * { min-width: 0; }
+  #client-preview-body { overflow-x: auto; }
+}
