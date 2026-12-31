@@ -21,7 +21,7 @@
         </div>
       </div>
 
-      <div class="topbar-controls">
+      <div class="topbar-controls screen-only">
         <span id="mode-badge" class="badge badge-info" title="Runtime persistence mode">Local Demo Mode · $0 Free Tier</span>
         <div class="template-bar" role="group" aria-label="Quote templates">
           <button type="button" class="btn btn-ghost btn-sm" data-template="webapp-mvp">Web App MVP</button>
@@ -38,7 +38,7 @@
   <div id="shared-mode-banner" class="shared-banner hidden" role="status" aria-live="polite">
     <div class="shared-banner-inner">
       <span id="shared-banner-text">Viewing shared client approval link.</span>
-      <div class="shared-banner-actions">
+      <div class="shared-banner-actions screen-only">
         <button type="button" id="btn-import-shared" class="btn btn-primary btn-sm">Import Into Studio</button>
         <button type="button" id="btn-exit-shared" class="btn btn-ghost btn-sm">Exit Link Preview</button>
       </div>
@@ -74,11 +74,11 @@
       </article>
     </section>
 
-    <div id="toast-bar" class="toast hidden" role="status" aria-live="polite"></div>
+    <div id="toast-bar" class="toast screen-only hidden" role="status" aria-live="polite"></div>
 
     <nav class="tabs" role="tablist" aria-label="QuoteLens sections">
       <button type="button" role="tab" id="tab-btn-builder" aria-selected="true" aria-controls="panel-builder" data-tab="builder" class="tab-btn active">
-        1. Scope &amp; Margin Builder
+        1. Scope<span class="studio-note"> &amp; Margin Builder</span>
       </button>
       <button type="button" role="tab" id="tab-btn-milestones" aria-selected="false" aria-controls="panel-milestones" data-tab="milestones" class="tab-btn">
         2. Milestone &amp; Deposit Schedule
@@ -255,7 +255,7 @@
               <span class="kpi-label">Active SHA-256 Scope Lock</span>
               <code id="approval-scope-hash" class="mono break-all"></code>
             </div>
-            <div class="share-link-row">
+            <div class="share-link-row screen-only">
               <input id="share-link-output" type="text" readonly aria-label="Generated shareable client approval link">
               <button type="button" id="btn-generate-link" class="btn btn-primary btn-sm">Generate Link</button>
               <button type="button" id="btn-copy-link" class="btn btn-secondary btn-sm">Copy</button>
@@ -265,10 +265,10 @@
           </div>
 
           <div class="card">
-            <div class="card-header">
+            <div class="card-header screen-only">
               <h2>Record Client Decision Receipt</h2>
             </div>
-            <form id="approval-form" class="form-grid">
+            <form id="approval-form" class="form-grid screen-only">
               <label class="field">
                 <span>Reviewer Full Name</span>
                 <input id="input-reviewer-name" type="text" required placeholder="e.g., Jordan Patel" autocomplete="off">
