@@ -710,3 +710,17 @@ input[aria-invalid="true"] { outline: 2px solid #b42318; outline-offset: 1px; }
   #panel-export .panel-grid > * { min-width: 0; }
   #client-preview-body { overflow-x: auto; }
 }
+
+/* The studio's own figures: not on a client link, not in the client preview, and never on paper or in a PDF. */
+[data-view="client"] .studio-only,
+[data-view="client"] .studio-note,
+[data-view="preview"] .studio-only { display: none !important; }
+
+/* Whichever tab is open, a print or a saved PDF is the client's quote. */
+@media print {
+  .studio-only,
+  .studio-note,
+  .tabs,
+  .panel { display: none !important; }
+  #panel-approval { display: block !important; }
+}

@@ -300,6 +300,15 @@ export function buildClientSafeQuoteSnapshot(quote) {
 }
 
 /**
+ * A link carries no costs. Its zeros stand for "not told", never for "costs nothing":
+ * without this mark they were shown as a 100% margin and saved over the studio's own costs.
+ * @param {object} quote
+ */
+export function withCostsUnknown(quote) {
+  return { ...quote, items: quote.items.map((item) => ({ ...item, costUnknown: true })) };
+}
+
+/**
  * Encode a client-safe quote + SHA-256 scope lock into a `#quote=<base64url>` URL hash.
  * @param {object} quote
  * @returns {Promise<{ hash: string, scopeHash: string }>}
@@ -341,13 +350,15 @@ export async function decodeShareHash(hashString) {
       return { ok: false, error: 'Unsupported or malformed share envelope' };
     }
 
-    const computed = calculateQuote(parsed.quote);
-    const recomputedHash = await computeScopeHash(parsed.quote, computed);
+    calculateQuote(parsed.quote);
+    const quote = withCostsUnknown(parsed.quote);
+    const computed = calculateQuote(quote);
+    const recomputedHash = await computeScopeHash(quote, computed);
     const integrityValid = recomputedHash === parsed.scopeHash.toLowerCase();
 
     return {
       ok: true,
-      quote: parsed.quote,
+      quote,
       computed,
       embeddedScopeHash: parsed.scopeHash.toLowerCase(),
       recomputedScopeHash: recomputedHash,
@@ -400,14 +411,18 @@ export function formatCsvRows(rows) {
 /**
  * Export a complete quote (scope items, totals, milestones, and scope-lock hash)
  * as RFC-4180 CSV with formula-operator neutralization on every cell.
+ * Safe to send: internal costs and margin are written only when asked for, and only when known.
  * @param {object} quote
  * @param {object} [computed]
  * @param {string} [scopeHash='']
+ * @param {{ includeInternalCosts?: boolean }} [options]
  * @returns {string}
  */
-export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeHash = '') {
+export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeHash = '', { includeInternalCosts = false } = {}) {
+  const own = includeInternalCosts && computed.costsKnown;
+  const ownCells = (cost = '', margin = '') => (own ? [cost, margin] : []);
   const rows = [
-    ['Section', 'Quote Code', 'Name / Label', 'Category / Trigger', 'Mode / Split', 'Hours', 'Unit Rate', 'Bill Amount', 'Internal Cost', 'Margin %', 'Notes'],
+    ['Section', 'Quote Code', 'Name / Label', 'Category / Trigger', 'Mode / Split', 'Hours', 'Unit Rate', 'Bill Amount', ...ownCells('Internal Cost', 'Margin %'), 'Notes'],
   ];
 
   for (const item of computed.computedItems) {
@@ -420,8 +435,7 @@ export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeH
       item.pricingMode === 'HOURLY' ? formatHoursTenths(item.hoursTenths) : '-',
       item.pricingMode === 'HOURLY' ? formatCents(item.billRateCents, computed.currency) : 'Fixed',
       formatCents(item.billCents, computed.currency),
-      formatCents(item.costCents, computed.currency),
-      formatBps(item.marginBps),
+      ...ownCells(formatCents(item.costCents, computed.currency), formatBps(item.marginBps)),
       '',
     ]);
   }
@@ -435,8 +449,7 @@ export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeH
     formatHoursTenths(computed.totalHoursTenths),
     '',
     formatCents(computed.baseBillCents, computed.currency),
-    formatCents(computed.baseCostCents, computed.currency),
-    '',
+    ...ownCells(formatCents(computed.baseCostCents, computed.currency)),
     '',
   ]);
   rows.push([
@@ -448,8 +461,7 @@ export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeH
     '',
     '',
     formatCents(computed.contingencyCents, computed.currency),
-    '',
-    '',
+    ...ownCells(),
     '',
   ]);
   rows.push([
@@ -461,22 +473,20 @@ export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeH
     '',
     '',
     formatCents(-computed.appliedDiscountCents, computed.currency),
-    '',
-    '',
+    ...ownCells(),
     '',
   ]);
   rows.push([
     'SUMMARY',
     quote.quoteCode || '',
     'Net Revenue (Ex-Tax)',
-    'Margin basis',
+    own ? 'Margin basis' : 'Before tax',
     'NET_REVENUE',
     '',
     '',
     formatCents(computed.netRevenueCents, computed.currency),
-    formatCents(computed.baseCostCents, computed.currency),
-    formatBps(computed.grossMarginBps),
-    `Target ${formatBps(computed.targetMarginBps)} (${computed.healthStatus})`,
+    ...ownCells(formatCents(computed.baseCostCents, computed.currency), formatBps(computed.grossMarginBps)),
+    own ? `Target ${formatBps(computed.targetMarginBps)} (${computed.healthStatus})` : '',
   ]);
   rows.push([
     'SUMMARY',
@@ -487,8 +497,7 @@ export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeH
     '',
     '',
     formatCents(computed.taxCents, computed.currency),
-    '',
-    '',
+    ...ownCells(),
     '',
   ]);
   rows.push([
@@ -500,8 +509,7 @@ export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeH
     '',
     '',
     formatCents(computed.totalCents, computed.currency),
-    '',
-    '',
+    ...ownCells(),
     scopeHash ? `SHA-256 ${scopeHash}` : '',
   ]);
 
@@ -515,8 +523,7 @@ export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeH
       '',
       '',
       formatCents(ms.amountCents, computed.currency),
-      '',
-      '',
+      ...ownCells(),
       ms.remainderAppliedCents > 0
         ? `Includes +${formatCents(ms.remainderAppliedCents, computed.currency)} exact-cent remainder`
         : 'Exact split',
@@ -534,8 +541,7 @@ export function exportQuoteToCsv(quote, computed = calculateQuote(quote), scopeH
         '',
         '',
         '',
-        '',
-        '',
+        ...ownCells(),
         `${app.decidedAtIso || ''} | ${app.note || ''}`.trim(),
       ]);
     }
@@ -637,29 +643,39 @@ export function exportQuoteToMarkdown(quote, computed = calculateQuote(quote), s
 
 /**
  * Export canonical JSON snapshot with embedded scopeHash for auditing or Amplify import.
+ * Safe to send: internal costs and margin are written only when asked for, and only when known.
  * @param {object} quote
  * @param {object} [computed]
  * @param {string} [scopeHash='']
+ * @param {{ includeInternalCosts?: boolean }} [options]
  * @returns {string}
  */
-export function exportQuoteToCanonicalJson(quote, computed = calculateQuote(quote), scopeHash = '') {
+export function exportQuoteToCanonicalJson(quote, computed = calculateQuote(quote), scopeHash = '', { includeInternalCosts = false } = {}) {
+  const own = includeInternalCosts && computed.costsKnown;
+  let shown = quote;
+  if (!own) {
+    const { targetMarginBps, ...safe } = buildClientSafeQuoteSnapshot(quote);
+    shown = { ...safe, items: safe.items.map(({ costRateCents, fixedCostCents, ...item }) => item) };
+  }
   return JSON.stringify(
     {
       schemaVersion: 1,
       scopeHash,
-      quote,
+      quote: shown,
       computed: {
         baseBillCents: computed.baseBillCents,
-        baseCostCents: computed.baseCostCents,
         contingencyCents: computed.contingencyCents,
         appliedDiscountCents: computed.appliedDiscountCents,
         netRevenueCents: computed.netRevenueCents,
         taxCents: computed.taxCents,
         totalCents: computed.totalCents,
-        grossProfitCents: computed.grossProfitCents,
-        grossMarginBps: computed.grossMarginBps,
         milestoneSumCents: computed.milestoneSumCents,
-        healthStatus: computed.healthStatus,
+        ...(own ? {
+          baseCostCents: computed.baseCostCents,
+          grossProfitCents: computed.grossProfitCents,
+          grossMarginBps: computed.grossMarginBps,
+          healthStatus: computed.healthStatus,
+        } : {}),
       },
     },
     null,

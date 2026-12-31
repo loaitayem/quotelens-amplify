@@ -14,6 +14,7 @@
  *     5. Shareable link generation (#quote=...), client approval submission, and
  *        live tamper detection when editing discount after approval
  *     6. RFC-4180 CSV & Markdown export rendering
+ *     7. Internal cost and margin stay out of print, link and files, and survive the signed answer
  * - Always deletes the temporary Chrome profile in a `finally` block.
  */
 
@@ -25,7 +26,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStaticServer } from './serve-local.mjs';
 
-const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME_PATH = process.env.QUOTELENS_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME_FLAGS = (process.env.QUOTELENS_CHROME_FLAGS || '').split(' ').filter(Boolean);
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 
@@ -154,6 +156,7 @@ async function run() {
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-background-networking',
+        ...CHROME_FLAGS,
         `--remote-debugging-port=${debugPort}`,
         `--user-data-dir=${tempProfileDir}`,
         'about:blank',
@@ -296,7 +299,42 @@ async function run() {
     const parsedJson = JSON.parse(exportFlow.jsonText);
     assert.equal(parsedJson.quote.quoteCode, 'QL-2026-102');
 
-    // 6. Verify built dist/ under GitHub-Pages subpath (/quotelens-amplify/) + amplify.yml CSP
+    // 6. The maker's costs: not on paper, not on the client's link, and still there after the answer
+    await cdp.evaluate(`(async () => {
+      document.querySelector('[data-template="webapp-mvp"]').click();
+      await new Promise(r => setTimeout(r, 150));
+      document.getElementById('btn-save-quote').click();
+      await new Promise(r => setTimeout(r, 150));
+    })()`);
+    const privateFigures = /7,964\.50|55\.57%|113\.2h|40\.2h|100\.00%\s*$|Internal|Gross (?:Margin|Profit)/im;
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'print' });
+    for (const tab of ['builder', 'milestones', 'approval', 'export']) {
+      const printed = await cdp.evaluate(`document.getElementById('tab-btn-${tab}').click(), document.body.innerText`);
+      assert.match(printed, /Total Client Investment/, `Print from ${tab} is not the client's quote`);
+      assert.doesNotMatch(printed, privateFigures, `Print from ${tab} shows the maker's figures`);
+    }
+    await cdp.send('Emulation.setEmulatedMedia', { media: '' });
+    const answer = await cdp.evaluate(`(async () => {
+      const wait = () => new Promise(r => setTimeout(r, 250));
+      const mine = () => JSON.parse(localStorage.getItem('quotelens.v1.quotes')).find(q => q.id === 'tpl-webapp-mvp');
+      const costs = q => q.items.map(i => i.costRateCents + i.fixedCostCents).join();
+      const before = costs(mine());
+      document.getElementById('btn-open-hash').click();
+      await wait();
+      const clientText = document.getElementById('main-content').textContent;
+      document.getElementById('input-reviewer-name').value = 'Jordan Patel';
+      document.getElementById('approval-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait();
+      document.getElementById('btn-import-shared').click();
+      await wait();
+      return { clientText, before, after: costs(mine()), decisions: mine().approvals.length, margin: document.getElementById('kpi-margin').textContent };
+    })()`);
+    assert.doesNotMatch(answer.clientText, /7,964\.50|55\.57%|Internal Delivery Cost|Projected Gross Profit|Healthy/);
+    assert.equal(answer.after, answer.before);
+    assert.equal(answer.decisions, 1);
+    assert.equal(answer.margin, '55.57%');
+
+    // 7. Verify built dist/ under GitHub-Pages subpath (/quotelens-amplify/) + amplify.yml CSP
     await cdp.send('Page.navigate', { url: subpathUrl });
     await sleep(700);
     const subpathState = await cdp.evaluate(`(() => ({
@@ -306,7 +344,7 @@ async function run() {
     assert.ok(subpathState.modeBadge.includes('Local Demo Mode'));
     assert.ok(subpathState.kpiTotal.startsWith('$') && subpathState.kpiTotal !== '$0.00');
 
-    // 7. Assert ZERO errors and ZERO external requests
+    // 8. Assert ZERO errors and ZERO external requests
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageExceptions, [], `Page exceptions: ${pageExceptions.join('; ')}`);
     assert.deepEqual(externalRequests, [], `External requests: ${externalRequests.join('; ')}`);
@@ -330,6 +368,7 @@ async function run() {
         'approval-scope-lock',
         'post-approval-tamper-alert',
         'csv-markdown-json-export',
+        'costs-stay-with-the-maker',
         'subpath-hosting-under-amplify-csp',
       ],
     }, null, 2));

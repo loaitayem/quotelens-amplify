@@ -42,6 +42,7 @@ const state = {
   activeTab: 'builder',
   exportFormat: 'csv',
   sharedPreviewMode: false,
+  exportWithCosts: false,
   lastShareUrl: '',
 };
 
@@ -88,8 +89,29 @@ function getMilestoneTotalBps(milestones) {
   return milestones.reduce((acc, m) => acc + (Number(m.percentBps) || 0), 0);
 }
 
+/** Costs and margin are the studio's: never on a client link, and not told by a quote that came through one. */
+function showsOwnFigures() {
+  return !state.sharedPreviewMode && state.computed !== null && state.computed.costsKnown;
+}
+
+/** 'client': a link is open. 'preview': the studio looks at what the client gets. Both leave the studio's figures out. */
+function applyView() {
+  document.documentElement.dataset.view = state.sharedPreviewMode
+    ? 'client'
+    : state.activeTab === 'approval' ? 'preview' : 'studio';
+}
+
+function leaveSharedPreview() {
+  state.sharedPreviewMode = false;
+  byId('shared-mode-banner').classList.add('hidden');
+  if (window.location.hash.startsWith('#quote=')) {
+    window.history.replaceState(null, '', window.location.pathname);
+  }
+}
+
 function setActiveTab(tabName) {
   state.activeTab = tabName;
+  applyView();
   const tabButtons = document.querySelectorAll('.tab-btn');
   for (const btn of tabButtons) {
     const active = btn.dataset.tab === tabName;
@@ -118,7 +140,8 @@ function syncMetadataInputs() {
   byId('input-contingency').value = bpsToInputValue(state.quote.contingencyBps ?? 0);
   byId('input-discount').value = centsToInputValue(state.quote.discountCents ?? 0);
   byId('input-tax').value = bpsToInputValue(state.quote.taxBps ?? 0);
-  byId('input-target-margin').value = bpsToInputValue(state.quote.targetMarginBps ?? 4500);
+  const targetNotTold = state.quote.targetMarginBps === 0 && state.quote.items.some((item) => item.costUnknown);
+  byId('input-target-margin').value = targetNotTold ? '' : bpsToInputValue(state.quote.targetMarginBps ?? 4500);
 }
 
 function renderSavedQuotesSelect() {
@@ -184,11 +207,11 @@ function renderScopeItemsTable() {
       item.pricingMode = e.target.value === 'FIXED' ? 'FIXED' : 'HOURLY';
       if (item.pricingMode === 'FIXED' && item.fixedBillCents === 0 && item.billRateCents > 0) {
         item.fixedBillCents = Math.round((item.hoursTenths * item.billRateCents) / 10);
-        item.fixedCostCents = Math.round((item.hoursTenths * item.costRateCents) / 10);
+        if (!item.costUnknown) item.fixedCostCents = Math.round((item.hoursTenths * item.costRateCents) / 10);
       } else if (item.pricingMode === 'HOURLY' && item.hoursTenths === 0) {
         item.hoursTenths = 100;
         item.billRateCents = item.billRateCents || 15000;
-        item.costRateCents = item.costRateCents || 7500;
+        if (!item.costUnknown) item.costRateCents = item.costRateCents || 7500;
       }
       renderScopeItemsTable();
       recomputeAndRenderDynamic();
@@ -244,13 +267,13 @@ function renderScopeItemsTable() {
     tdBill.appendChild(billInput);
 
     // Cost Rate / Fixed Cost
-    const tdCost = createEl('td');
+    const tdCost = createEl('td', 'studio-only');
     const costInput = createEl('input');
     costInput.type = 'text';
     costInput.inputMode = 'decimal';
     costInput.min = '0';
     costInput.step = '5';
-    costInput.value = centsToInputValue(item.pricingMode === 'HOURLY' ? item.costRateCents : item.fixedCostCents);
+    costInput.value = item.costUnknown ? '' : centsToInputValue(item.pricingMode === 'HOURLY' ? item.costRateCents : item.fixedCostCents);
     costInput.setAttribute('aria-label', `Deliverable ${index + 1} internal cost`);
     costInput.addEventListener('input', (e) => {
       try {
@@ -260,17 +283,18 @@ function renderScopeItemsTable() {
         } else {
           item.fixedCostCents = cents;
         }
+        if (item.costUnknown !== undefined) item.costUnknown = e.target.value.trim() === '';
         recomputeAndRenderDynamic();
       } catch (err) {
         e.target.dataset.amountError = err.message;
       }
     });
-    tdCost.appendChild(costInput);
+    if (!state.sharedPreviewMode) tdCost.appendChild(costInput);
 
     // Computed Price + Margin cells (updated live by updateRowComputedCells)
     const tdPrice = createEl('td', 'num');
     tdPrice.dataset.cell = 'bill';
-    const tdMargin = createEl('td', 'num');
+    const tdMargin = createEl('td', 'num studio-only');
     tdMargin.dataset.cell = 'margin';
 
     // Remove button
@@ -370,20 +394,24 @@ function updateWaterfall(computed) {
   const list = byId('waterfall-list');
   clearElement(list);
   const cur = computed.currency;
+  const own = showsOwnFigures();
   const rows = [
     ['Base Scope Subtotal', formatCents(computed.baseBillCents, cur), false],
     [`Contingency Buffer (${formatBps(computed.contingencyBps)})`, formatCents(computed.contingencyCents, cur), false],
     ['Pre-Tax Discount', formatCents(-computed.appliedDiscountCents, cur), false],
-    ['Net Revenue (Margin Basis, Ex-Tax)', formatCents(computed.netRevenueCents, cur), false],
+    [own ? 'Net Revenue (Margin Basis, Ex-Tax)' : 'Net Revenue (Ex-Tax)', formatCents(computed.netRevenueCents, cur), false],
     [`Tax (${formatBps(computed.taxBps)})`, formatCents(computed.taxCents, cur), false],
     ['Client Total Investment', formatCents(computed.totalCents, cur), true],
+  ];
+  if (own) rows.push(
     ['Internal Delivery Cost', formatCents(computed.baseCostCents, cur), false],
     ['Projected Gross Profit', formatCents(computed.grossProfitCents, cur), false],
     ['Blended Bill / Cost Rate', computed.totalHoursTenths > 0
       ? `${formatCents(computed.blendedBillRateCents, cur)}/h vs ${formatCents(computed.blendedCostRateCents, cur)}/h`
       : 'Fixed-Scope Only', false],
     ['Break-Even / Overrun Buffer', `${formatHoursTenths(computed.breakEvenHoursTenths)} break-even · +${formatHoursTenths(computed.overrunBufferHoursTenths)} buffer`, false],
-  ];
+  );
+  else if (!state.sharedPreviewMode) rows.push(['Internal Delivery Cost', 'Not entered yet', false]);
 
   for (const [label, value, isTotal] of rows) {
     const row = createEl('div', isTotal ? 'waterfall-row total' : 'waterfall-row');
@@ -393,7 +421,10 @@ function updateWaterfall(computed) {
 
   const healthBadge = byId('waterfall-health');
   healthBadge.className = 'badge';
-  if (computed.healthStatus === 'HEALTHY') {
+  if (!own) {
+    healthBadge.classList.add('hidden');
+    healthBadge.textContent = '';
+  } else if (computed.healthStatus === 'HEALTHY') {
     healthBadge.classList.add('badge-ok');
     healthBadge.textContent = `Healthy (+${formatBps(computed.marginGapBps)} vs target)`;
   } else if (computed.healthStatus === 'WATCH') {
@@ -575,24 +606,33 @@ function renderExportPreview() {
   const meta = byId('export-meta');
   const format = state.exportFormat;
 
+  const canHoldCosts = format !== 'markdown' && showsOwnFigures();
+  const withCosts = canHoldCosts && state.exportWithCosts;
+  const costNote = withCosts ? 'Has your costs and margin. Keep this file to yourself.' : 'Internal costs omitted';
+  byId('export-costs-choice').classList.toggle('hidden', !canHoldCosts);
+  byId('export-include-costs').checked = withCosts;
+
   let text = '';
   if (format === 'csv') {
-    text = exportQuoteToCsv(state.quote, state.computed, state.scopeHash);
+    text = exportQuoteToCsv(state.quote, state.computed, state.scopeHash, { includeInternalCosts: withCosts });
     meta.textContent = `${text.split('\r\n').length} RFC-4180 rows · Formula-injection neutralized`;
   } else if (format === 'markdown') {
     const hashToken = state.lastShareUrl ? state.lastShareUrl.slice(state.lastShareUrl.indexOf('#quote=')) : '';
     text = exportQuoteToMarkdown(state.quote, state.computed, state.scopeHash, hashToken);
     meta.textContent = `${text.length} chars · Internal cost rates omitted`;
   } else {
-    text = exportQuoteToCanonicalJson(state.quote, state.computed, state.scopeHash);
+    text = exportQuoteToCanonicalJson(state.quote, state.computed, state.scopeHash, { includeInternalCosts: withCosts });
     meta.textContent = `${text.length} bytes · Canonical Amplify-ready JSON`;
   }
+  if (format !== 'markdown' && !state.sharedPreviewMode) meta.textContent += ` · ${costNote}`;
   preview.textContent = text;
 }
 
 async function recomputeAndRenderDynamic() {
   const totalBps = getMilestoneTotalBps(state.quote.milestones);
+  byId('client-preview-stale').classList.toggle('hidden', totalBps === 10000);
   if (totalBps !== 10000) {
+    byId('client-preview-stale').textContent = `The installments add up to ${formatBps(totalBps)}, not 100%. Below is the last complete version of this quote.`;
     state.computed = null;
     updateMilestoneOutputs(null, totalBps);
     return;
@@ -603,19 +643,26 @@ async function recomputeAndRenderDynamic() {
   state.scopeHash = await computeScopeHash(state.quote, computed);
 
   const cur = computed.currency;
+  const own = showsOwnFigures();
+  const none = state.sharedPreviewMode ? '' : '—';
   byId('kpi-total').textContent = formatCents(computed.totalCents, cur);
   byId('kpi-total-sub').textContent = `${computed.milestones.length} milestones · 0¢ drift`;
   byId('kpi-net-rev').textContent = formatCents(computed.netRevenueCents, cur);
-  byId('kpi-cost-sub').textContent = `Internal cost: ${formatCents(computed.baseCostCents, cur)}`;
-  byId('kpi-margin').textContent = formatBps(computed.grossMarginBps);
-  byId('kpi-overrun').textContent = formatHoursTenths(computed.overrunBufferHoursTenths);
-  byId('kpi-breakeven').textContent = `Break-even: ${formatHoursTenths(computed.breakEvenHoursTenths)}`;
+  byId('kpi-cost-sub').textContent = own
+    ? `Internal cost: ${formatCents(computed.baseCostCents, cur)}`
+    : state.sharedPreviewMode ? '' : 'Internal cost: not entered yet';
+  byId('kpi-margin').textContent = own ? formatBps(computed.grossMarginBps) : none;
+  byId('kpi-overrun').textContent = own ? formatHoursTenths(computed.overrunBufferHoursTenths) : none;
+  byId('kpi-breakeven').textContent = own ? `Break-even: ${formatHoursTenths(computed.breakEvenHoursTenths)}` : '';
   byId('kpi-hash').textContent = state.scopeHash.slice(0, 12);
   byId('kpi-status').textContent = `Status: ${state.quote.status || 'DRAFT'}`;
 
   const kpiBadge = byId('kpi-margin-badge');
   kpiBadge.className = 'badge';
-  if (computed.healthStatus === 'HEALTHY') {
+  if (!own) {
+    kpiBadge.classList.add('hidden');
+    kpiBadge.textContent = '';
+  } else if (computed.healthStatus === 'HEALTHY') {
     kpiBadge.classList.add('badge-ok');
     kpiBadge.textContent = `Healthy (Target ${formatBps(computed.targetMarginBps)})`;
   } else if (computed.healthStatus === 'WATCH') {
@@ -634,7 +681,7 @@ async function recomputeAndRenderDynamic() {
     const billCell = tr.querySelector('[data-cell="bill"]');
     const marginCell = tr.querySelector('[data-cell="margin"]');
     if (billCell) billCell.textContent = formatCents(ci.billCents, cur);
-    if (marginCell) marginCell.textContent = formatBps(ci.marginBps);
+    if (marginCell) marginCell.textContent = state.sharedPreviewMode ? '' : ci.costUnknown ? '—' : formatBps(ci.marginBps);
   });
 
   updateWaterfall(computed);
@@ -646,6 +693,8 @@ async function recomputeAndRenderDynamic() {
 
 async function loadQuoteIntoEditor(quote, { switchToTab = null } = {}) {
   state.quote = JSON.parse(JSON.stringify(quote));
+  state.exportWithCosts = false;
+  applyView();
   state.lastShareUrl = '';
   byId('share-link-output').value = '';
   syncMetadataInputs();
@@ -673,7 +722,7 @@ async function applyHashIfPresent() {
   state.sharedPreviewMode = true;
   byId('shared-mode-banner').classList.remove('hidden');
   byId('shared-banner-text').textContent = decoded.integrityValid
-    ? `Link intact: this quote matches its checksum (SHA-256 ${decoded.recomputedScopeHash.slice(0, 12)}…). Anyone can make a new link, so this does not show who made it. Internal studio costs excluded.`
+    ? `Link intact: this quote matches its checksum (SHA-256 ${decoded.recomputedScopeHash.slice(0, 12)}…). Anyone can make a new link, so this does not show who made it.`
     : 'WARNING: Share link payload failed SHA-256 integrity verification (tamper detected)!';
   await loadQuoteIntoEditor(decoded.quote, { switchToTab: 'approval' });
   return true;
@@ -690,6 +739,21 @@ function applyTheme(theme) {
   }
 }
 
+/** What came by link is taken in, never saved over the studio's own quote. */
+async function takeInOpenLink() {
+  const { quote: saved, added, kept } = await state.store.takeInSharedQuote(state.quote);
+  state.savedQuotes = await state.store.listQuotes();
+  leaveSharedPreview();
+  await loadQuoteIntoEditor(saved, { switchToTab: 'approval' });
+  if (!kept) {
+    showToast(`Imported ${saved.quoteCode} into local studio.`);
+  } else if (added > 0) {
+    showToast(`Added ${added === 1 ? 'the decision' : `${added} decisions`} to ${saved.quoteCode}. Your prices and costs are unchanged.`);
+  } else {
+    showToast(`No new decision for ${saved.quoteCode}. Your saved quote is unchanged.`);
+  }
+}
+
 function wireEvents() {
   // Tabs
   for (const btn of document.querySelectorAll('.tab-btn')) {
@@ -699,11 +763,7 @@ function wireEvents() {
   // Template buttons
   for (const btn of document.querySelectorAll('[data-template]')) {
     btn.addEventListener('click', async () => {
-      state.sharedPreviewMode = false;
-      byId('shared-mode-banner').classList.add('hidden');
-      if (window.location.hash.startsWith('#quote=')) {
-        window.history.replaceState(null, '', window.location.pathname);
-      }
+      leaveSharedPreview();
       const tpl = getTemplateByKey(btn.dataset.template);
       await loadQuoteIntoEditor(tpl);
       showToast(`Loaded template: ${tpl.templateName}`);
@@ -712,8 +772,7 @@ function wireEvents() {
 
   // New blank quote
   byId('btn-new-quote').addEventListener('click', async () => {
-    state.sharedPreviewMode = false;
-    byId('shared-mode-banner').classList.add('hidden');
+    leaveSharedPreview();
     const fresh = createBlankQuote();
     await loadQuoteIntoEditor(fresh, { switchToTab: 'builder' });
     showToast(`Created new quote ${fresh.quoteCode}`);
@@ -725,6 +784,7 @@ function wireEvents() {
     if (!id) return;
     const found = await state.store.getQuote(id);
     if (found) {
+      leaveSharedPreview();
       await loadQuoteIntoEditor(found);
       showToast(`Loaded saved quote ${found.quoteCode}`);
     }
@@ -786,6 +846,10 @@ function wireEvents() {
   byId('btn-save-quote').addEventListener('click', async () => {
     if (getMilestoneTotalBps(state.quote.milestones) !== 10000) {
       showToast('Fix milestone splits to equal 100.00% before saving.');
+      return;
+    }
+    if (state.sharedPreviewMode) {
+      await takeInOpenLink();
       return;
     }
     const saved = await state.store.saveQuote(state.quote);
@@ -891,6 +955,7 @@ function wireEvents() {
       return;
     }
     const { hash, scopeHash } = await encodeShareHash(state.quote);
+    await state.store.keepSentQuote(state.quote);
     const baseUrl = `${window.location.origin}${window.location.pathname}`;
     const fullUrl = `${baseUrl}${hash}`;
     state.lastShareUrl = fullUrl;
@@ -918,26 +983,18 @@ function wireEvents() {
   byId('btn-open-hash').addEventListener('click', async () => {
     if (!state.computed) return;
     const { hash } = await encodeShareHash(state.quote);
+    await state.store.keepSentQuote(state.quote);
     window.location.hash = hash;
     await applyHashIfPresent();
   });
 
   // Shared preview banner actions
-  byId('btn-import-shared').addEventListener('click', async () => {
-    const saved = await state.store.saveQuote(state.quote);
-    state.savedQuotes = await state.store.listQuotes();
-    renderSavedQuotesSelect();
-    state.sharedPreviewMode = false;
-    byId('shared-mode-banner').classList.add('hidden');
-    window.history.replaceState(null, '', window.location.pathname);
-    showToast(`Imported ${saved.quoteCode} into local studio.`);
-  });
+  byId('btn-import-shared').addEventListener('click', takeInOpenLink);
 
   byId('btn-exit-shared').addEventListener('click', async () => {
-    state.sharedPreviewMode = false;
-    byId('shared-mode-banner').classList.add('hidden');
-    window.history.replaceState(null, '', window.location.pathname);
-    const first = state.savedQuotes[0] || getTemplateByKey('webapp-mvp');
+    const own = await state.store.getOwnQuote(state.quote);
+    leaveSharedPreview();
+    const first = own || state.savedQuotes[0] || getTemplateByKey('webapp-mvp');
     await loadQuoteIntoEditor(first, { switchToTab: 'builder' });
   });
 
@@ -963,7 +1020,7 @@ function wireEvents() {
       reviewerEmail,
       decision,
       note,
-    });
+    }, { shared: state.sharedPreviewMode });
     state.quote = updatedQuote;
     state.savedQuotes = await state.store.listQuotes();
     renderSavedQuotesSelect();
@@ -986,10 +1043,16 @@ function wireEvents() {
     });
   }
 
+  byId('export-include-costs').addEventListener('change', (e) => {
+    state.exportWithCosts = e.target.checked;
+    renderExportPreview();
+  });
+
   byId('btn-download-export').addEventListener('click', () => {
     if (!state.computed) return;
     const content = byId('export-preview').textContent || '';
-    const safeCode = (state.quote.quoteCode || 'quotelens').replace(/[^A-Za-z0-9_-]/g, '-');
+    const safeCode = (state.quote.quoteCode || 'quotelens').replace(/[^A-Za-z0-9_-]/g, '-')
+      + (byId('export-include-costs').checked ? '-INTERNAL' : '');
     const ext = state.exportFormat === 'csv' ? 'csv' : state.exportFormat === 'markdown' ? 'md' : 'json';
     const mime = state.exportFormat === 'csv'
       ? 'text/csv;charset=utf-8'
