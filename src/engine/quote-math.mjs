@@ -201,6 +201,7 @@ export function computeLineItem(item) {
     costRateCents: pricingMode === 'HOURLY' ? item.costRateCents : 0,
     fixedBillCents: pricingMode === 'FIXED' ? item.fixedBillCents : 0,
     fixedCostCents: pricingMode === 'FIXED' ? item.fixedCostCents : 0,
+    costUnknown: item.costUnknown === true,
     billCents,
     costCents,
     grossProfitCents,
@@ -347,6 +348,8 @@ export function calculateQuote(quote) {
   return {
     currency: String(quote.currency || 'USD'),
     computedItems,
+    // False for a quote that came through a link: its zero costs mean "not told", so no margin may be shown.
+    costsKnown: computedItems.every((item) => !item.costUnknown),
     totalHoursTenths,
     hourlyBillCents,
     hourlyCostCents,

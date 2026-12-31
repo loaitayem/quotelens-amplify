@@ -55,17 +55,17 @@
       <article class="kpi-card">
         <span class="kpi-label">Net Revenue (Ex-Tax)</span>
         <strong id="kpi-net-rev" class="kpi-value">$0.00</strong>
-        <span id="kpi-cost-sub" class="kpi-sub">Cost: $0.00</span>
+        <span id="kpi-cost-sub" class="kpi-sub studio-only"></span>
       </article>
-      <article class="kpi-card">
+      <article class="kpi-card studio-only">
         <span class="kpi-label">Gross Margin</span>
-        <strong id="kpi-margin" class="kpi-value">0.00%</strong>
-        <span id="kpi-margin-badge" class="badge badge-ok">Healthy</span>
+        <strong id="kpi-margin" class="kpi-value">—</strong>
+        <span id="kpi-margin-badge" class="badge hidden"></span>
       </article>
-      <article class="kpi-card">
+      <article class="kpi-card studio-only">
         <span class="kpi-label">Overrun Buffer</span>
-        <strong id="kpi-overrun" class="kpi-value">0.0h</strong>
-        <span id="kpi-breakeven" class="kpi-sub">Break-even: 0.0h</span>
+        <strong id="kpi-overrun" class="kpi-value">—</strong>
+        <span id="kpi-breakeven" class="kpi-sub"></span>
       </article>
       <article class="kpi-card">
         <span class="kpi-label">Scope Lock (SHA-256)</span>
@@ -138,7 +138,7 @@
               <span>Tax Rate (%)</span>
               <input id="input-tax" type="text" inputmode="decimal" autocomplete="off">
             </label>
-            <label class="field">
+            <label class="field studio-only">
               <span>Target Gross Margin (%)</span>
               <input id="input-target-margin" type="text" inputmode="decimal" autocomplete="off">
             </label>
@@ -148,7 +148,7 @@
         <div class="card">
           <div class="card-header">
             <h2>Exact-Cent Pricing Waterfall</h2>
-            <span id="waterfall-health" class="badge badge-ok">Healthy Margin</span>
+            <span id="waterfall-health" class="badge hidden"></span>
           </div>
           <dl id="waterfall-list" class="waterfall-list"></dl>
         </div>
@@ -157,8 +157,8 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Deliverables &amp; Internal Cost Guardrails</h2>
-            <p class="muted">Internal cost rates stay private to your studio and are stripped from client share links and Markdown proposals.</p>
+            <h2>Deliverables<span class="studio-only"> &amp; Internal Cost Guardrails</span></h2>
+            <p class="muted studio-only">Internal cost rates stay private to your studio. Prints, client links and downloads leave them out, unless you tick the box for your own copy under Export.</p>
           </div>
           <div class="btn-row">
             <button type="button" id="btn-add-hourly" class="btn btn-secondary btn-sm">+ Hourly Line</button>
@@ -174,9 +174,9 @@
                 <th>Mode</th>
                 <th>Hours</th>
                 <th>Bill Rate / Fixed</th>
-                <th>Internal Cost Rate / Fixed</th>
+                <th class="studio-only">Internal Cost Rate / Fixed</th>
                 <th class="num">Client Price</th>
-                <th class="num">Margin</th>
+                <th class="num studio-only">Margin</th>
                 <th class="num">Action</th>
               </tr>
             </thead>
@@ -236,10 +236,11 @@
           <div class="card-header">
             <div>
               <h2>Client-Facing Proposal Preview</h2>
-              <p class="muted">Zero internal cost or margin fields exposed to the client.</p>
+              <p class="muted studio-note">Zero internal cost or margin fields exposed to the client.</p>
             </div>
             <span id="client-preview-code" class="badge badge-neutral">QL-2026-101</span>
           </div>
+          <div id="client-preview-stale" class="alert alert-warn hidden" role="status"></div>
           <div id="client-preview-body" class="client-preview"></div>
         </div>
 
@@ -320,6 +321,7 @@
           <div class="btn-row export-actions">
             <button type="button" id="btn-download-export" class="btn btn-primary btn-sm">Download File</button>
             <button type="button" id="btn-copy-export" class="btn btn-secondary btn-sm">Copy to Clipboard</button>
+            <label id="export-costs-choice" class="muted"><input type="checkbox" id="export-include-costs" autocomplete="off"> Add my internal costs and margin (my own copy)</label>
             <span id="export-meta" class="muted"></span>
           </div>
 

@@ -9,9 +9,11 @@
  */
 
 import { calculateQuote } from './quote-math.mjs';
-import { computeScopeHash } from './share-codec.mjs';
+import { computeScopeHash, withCostsUnknown } from './share-codec.mjs';
 
 const STORAGE_KEY = 'quotelens.v1.quotes';
+const SENT_KEY = 'quotelens.v1.sent';
+const SENT_KEPT = 100;
 const VALID_QUOTE_STATUSES = new Set(['DRAFT', 'SHARED', 'APPROVED', 'CHANGES_REQUESTED']);
 
 function normalizeQuoteStatus(status) {
@@ -31,7 +33,7 @@ function toCloudQuoteInput(record) {
     targetMarginBps: record.targetMarginBps ?? 0,
     subtotalCents: record.subtotalCents,
     totalCents: record.totalCents,
-    grossMarginBps: record.grossMarginBps,
+    grossMarginBps: record.grossMarginBps ?? 0,
     scopeHash: record.scopeHash,
     shareToken: record.shareToken,
     status: normalizeQuoteStatus(record.status),
@@ -138,6 +140,35 @@ function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
+const hasOwnCosts = (quote) => quote.items.some((item) => !item.costUnknown);
+
+/**
+ * Before December 31, 2026 taking in a link saved its zeros as costs (and 0 as target margin).
+ * Such a record is marked as "costs not told", so it stops showing a 100% margin.
+ */
+function markLostCosts(quote) {
+  const lost = quote && quote.targetMarginBps === 0 && Array.isArray(quote.items)
+    && quote.items.every((item) => item && item.costUnknown === undefined && !item.costRateCents && !item.fixedCostCents);
+  return lost ? withCostsUnknown(quote) : quote;
+}
+
+const decisionKey = (app) => [app.id, app.scopeHash, app.decidedAtIso, app.reviewerName].join('|');
+
+function readDecisions(quote) {
+  return (Array.isArray(quote.approvals) ? quote.approvals : []).map((app, idx) => {
+    const decision = {
+      id: String(app?.id || `apr-${idx + 1}`),
+      decision: app?.decision === 'CHANGES_REQUESTED' ? 'CHANGES_REQUESTED' : 'APPROVED',
+      reviewerName: String(app?.reviewerName || ''),
+      decidedAtIso: String(app?.decidedAtIso || ''),
+      scopeHash: String(app?.scopeHash || ''),
+      note: String(app?.note || ''),
+    };
+    if (app?.reviewerEmail) decision.reviewerEmail = String(app.reviewerEmail);
+    return decision;
+  });
+}
+
 function resolveBrowserStorage(explicitStorage) {
   if (explicitStorage) {
     return explicitStorage;
@@ -194,6 +225,15 @@ export function createQuoteStore(options = {}) {
     }
     try {
       const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(markLostCosts) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function readSentQuotes() {
+    try {
+      const parsed = JSON.parse(storage.getItem(SENT_KEY) || '[]');
       return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
@@ -254,7 +294,7 @@ export function createQuoteStore(options = {}) {
         scopeHash,
         subtotalCents: computed.netRevenueCents,
         totalCents: computed.totalCents,
-        grossMarginBps: computed.grossMarginBps,
+        grossMarginBps: computed.costsKnown ? computed.grossMarginBps : null,
         updatedAtIso: new Date().toISOString(),
         approvals: Array.isArray(quote.approvals) ? deepClone(quote.approvals) : [],
       };
@@ -307,7 +347,89 @@ export function createQuoteStore(options = {}) {
       return next.length !== quotes.length;
     },
 
-    async recordApproval(quote, decisionInput) {
+    /**
+     * Keep the studio's own copy of what goes out as a link, costs included, in this browser only.
+     * The answer that comes back carries no costs; this copy is where they are found again.
+     */
+    async keepSentQuote(quote) {
+      if (!hasOwnCosts(quote)) return;
+      const scopeHash = await computeScopeHash(quote);
+      const others = readSentQuotes().filter((s) => s.scopeHash !== scopeHash);
+      const sent = [{ scopeHash, sentAtIso: new Date().toISOString(), quote: deepClone(quote) }, ...others];
+      try {
+        storage.setItem(SENT_KEY, JSON.stringify(sent.slice(0, SENT_KEPT)));
+      } catch {
+        // Storage full: the link still works, only this copy is missing.
+      }
+    },
+
+    /** The studio's own quote behind a link, costs included: the saved one, else the copy kept when it was sent. */
+    async getOwnQuote(sharedQuote) {
+      const scopeHash = await computeScopeHash(sharedQuote);
+      const own = (isCloudReady ? [] : readLocalQuotes()).find((q) => q.scopeHash === scopeHash && hasOwnCosts(q))
+        || readSentQuotes().find((s) => s.scopeHash === scopeHash)?.quote;
+      return own ? deepClone(own) : null;
+    },
+
+    /**
+     * Take in a quote that came through a link. A quote of the studio's own gets the new
+     * decisions and nothing else; only a quote this browser does not have is saved as a new one.
+     * @returns {Promise<{ quote: object, added: number, kept: boolean }>}
+     */
+    async takeInSharedQuote(sharedQuote) {
+      const decisions = readDecisions(sharedQuote);
+      const incoming = { ...withCostsUnknown(sharedQuote), approvals: decisions };
+
+      if (isCloudReady) {
+        const existing = await amplifyClient.models.Quote.get({ id: String(incoming.id) });
+        const kept = Boolean(existing?.data);
+        if (!kept) await this.saveQuote(incoming);
+        if (amplifyClient.models.ApprovalRecord) {
+          for (const decision of decisions) {
+            await amplifyClient.models.ApprovalRecord.create(
+              toCloudApprovalInput({ ...decision, quoteId: String(incoming.id) }, existing?.data?.owner),
+            );
+          }
+        }
+        return { quote: deepClone(incoming), added: decisions.length, kept };
+      }
+
+      const scopeHash = await computeScopeHash(incoming);
+      const otherId = `${incoming.id}-${scopeHash.slice(0, 8)}`;
+      const quotes = readLocalQuotes();
+      // Templates start with the same id every time, so the id alone does not make it the same quote.
+      const saved = quotes.filter((q) => q.updatedAtIso
+        && (q.id === incoming.id || q.id === otherId)
+        && String(q.quoteCode || '') === String(incoming.quoteCode || '')
+        && String(q.clientName || '') === String(incoming.clientName || ''));
+      const sent = readSentQuotes().find((s) => s.scopeHash === scopeHash);
+      let mine = saved.find((q) => q.scopeHash === scopeHash) || saved[0];
+      // Sent after the last save: the answer belongs to what was sent, and the saved one stays as it is.
+      if (mine && mine.scopeHash !== scopeHash && sent && sent.sentAtIso > mine.updatedAtIso) mine = undefined;
+
+      let base = mine || sent?.quote || incoming;
+      const known = new Set(readDecisions(mine || sent?.quote || {}).map(decisionKey));
+      const fresh = decisions.filter((d) => !known.has(decisionKey(d)));
+      if (mine && fresh.length === 0) {
+        if (hasOwnCosts(mine)) return { quote: deepClone(mine), added: 0, kept: true };
+        base = { ...incoming, id: mine.id, approvals: mine.approvals };
+      } else if (base !== incoming) {
+        base = {
+          ...base,
+          approvals: [...(base.approvals || []), ...fresh.map((d) => ({ ...d, quoteId: String(base.id) }))],
+        };
+      }
+      if (!mine && quotes.some((q) => q.id === base.id && q.updatedAtIso)) {
+        base = { ...base, id: otherId };
+      }
+      const latest = fresh[fresh.length - 1];
+      if (latest && latest.scopeHash === await computeScopeHash(base)) {
+        base = { ...base, status: latest.decision };
+      }
+      return { quote: await this.saveQuote(base), added: fresh.length, kept: base !== incoming && Boolean(mine || sent) };
+    },
+
+    async recordApproval(quote, decisionInput, { shared = false } = {}) {
       const decision = decisionInput.decision === 'CHANGES_REQUESTED' ? 'CHANGES_REQUESTED' : 'APPROVED';
       const reviewerName = String(decisionInput.reviewerName || '').trim();
       if (!reviewerName) {
@@ -326,7 +448,7 @@ export function createQuoteStore(options = {}) {
         decidedAtIso: decisionInput.decidedAtIso || new Date().toISOString(),
       };
 
-      if (isCloudReady && amplifyClient.models.ApprovalRecord) {
+      if (!shared && isCloudReady && amplifyClient.models.ApprovalRecord) {
         const quoteOwner = quote.owner ? String(quote.owner).trim() : '';
         await amplifyClient.models.ApprovalRecord.create(
           toCloudApprovalInput(approvalRecord, quoteOwner),
@@ -338,6 +460,10 @@ export function createQuoteStore(options = {}) {
         status: decision,
         approvals: [...(Array.isArray(quote.approvals) ? deepClone(quote.approvals) : []), approvalRecord],
       };
+      if (shared) {
+        await this.takeInSharedQuote(nextQuote);
+        return { quote: nextQuote, approval: approvalRecord };
+      }
       const saved = await this.saveQuote(nextQuote);
       return { quote: saved, approval: approvalRecord };
     },

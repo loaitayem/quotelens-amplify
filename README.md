@@ -58,7 +58,7 @@ Small agencies, independent contractors, and engineering studios routinely quote
 - **Exact Integer-Cent Financial Engine (`src/engine/quote-math.mjs`):** All currency values use safe-integer cents, all rates use basis points (`10000 bps = 100.00%`), and all hours use integer tenths. Uses `BigInt` half-up rounding with deterministic remainder allocation so milestone sums always equal `totalCents` with `0¢` drift.
 - **Explicit Tax & Discount Ordering:** Pre-tax discounts apply cleanly before sales tax; gross margin is computed on ex-tax net revenue so pass-through tax never inflates studio profit.
 - **Tamper-Evident Client Approval Links (`src/engine/share-codec.mjs`):** Encodes a client-safe quote snapshot (stripping private internal cost rates and whitelisting approval fields) plus a canonical **SHA-256 Scope Lock** into `#quote=<base64url>`. Because the studio keeps the recorded hash out of band in its approval receipt, compare the hash shown in your approval receipt against any reopened link—editing even `$0.01` after approval triggers an immediate tamper alert.
-- **Hardened Exports:** Strict RFC-4180 CSV (`CRLF` endings, Unicode-aware formula-injection neutralization across ASCII/Unicode spaces, zero-width characters, and C1/DEL controls while preserving exact negative currency cells), heading-safe client-ready Markdown SOW, and canonical JSON snapshot.
+- **Hardened Exports:** Strict RFC-4180 CSV (`CRLF` endings, Unicode-aware formula-injection neutralization across ASCII/Unicode spaces, zero-width characters, and C1/DEL controls while preserving exact negative currency cells), heading-safe client-ready Markdown SOW, and canonical JSON snapshot. All three leave out internal costs and margin; tick **Add my internal costs and margin** to get your own copy, named `…-INTERNAL`.
 - **Dual-Mode Persistence Adapter (`src/engine/amplify-adapter.mjs`):** Ships in instant local-first mode (`localStorage` + `#quote=...` links) on Amplify Hosting with zero login friction, while providing a schema-valid AWS Amplify Gen 2 Data adapter (`Quote`, `ScopeItem`, `Milestone`, `ApprovalRecord`) ready to bind a bundled `aws-amplify` Data client (`amplifyClient`) + Cognito sign-in UI in the next cloud-sync milestone.
 
 ---
@@ -89,7 +89,7 @@ node scripts/build-static.mjs
 # 3. Launch local preview server on 127.0.0.1:4173
 node scripts/serve-local.mjs
 
-# 4. Run automated headless Chrome E2E verification (macOS Chrome)
+# 4. Run automated headless Chrome E2E verification (macOS Chrome; elsewhere set QUOTELENS_CHROME)
 node scripts/verify-chrome.mjs
 ```
 
