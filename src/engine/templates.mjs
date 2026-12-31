@@ -257,7 +257,7 @@ export function getTemplateByKey(key) {
 export function createBlankQuote() {
   const suffix = String(Date.now()).slice(-4);
   return {
-    id: `ql-custom-${suffix}`,
+    id: `ql-custom-${Date.now().toString(36)}`, // four digits came round again every ten seconds
     templateKey: 'custom',
     templateName: 'Custom Quote',
     quoteCode: `QL-2026-${suffix}`,

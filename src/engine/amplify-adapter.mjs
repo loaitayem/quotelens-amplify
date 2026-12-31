@@ -145,12 +145,28 @@ const hasOwnCosts = (quote) => quote.items.some((item) => !item.costUnknown);
 /**
  * Before December 31, 2026 taking in a link saved its zeros as costs (and 0 as target margin).
  * Such a record is marked as "costs not told", so it stops showing a 100% margin.
+ * Only older records are guessed at: since then `costsMarked` says that a zero is a zero.
  */
 function markLostCosts(quote) {
-  const lost = quote && quote.targetMarginBps === 0 && Array.isArray(quote.items)
+  const lost = quote && !quote.costsMarked && quote.targetMarginBps === 0 && Array.isArray(quote.items)
     && quote.items.every((item) => item && item.costUnknown === undefined && !item.costRateCents && !item.fixedCostCents);
   return lost ? withCostsUnknown(quote) : quote;
 }
+
+/**
+ * On December 31, 2026 leaving the own link with the browser's Back button and saving wrote "not told" over
+ * the studio's costs. The copy kept when that same quote was sent still has them.
+ */
+function restoreCosts(quote, sent) {
+  if (!quote?.scopeHash || quote.costsMarked || !Array.isArray(quote.items) || hasOwnCosts(quote)) return quote;
+  const own = sent.find((s) => s.scopeHash === quote.scopeHash && s.quote.id === quote.id)?.quote;
+  return own ? { ...quote, items: own.items, targetMarginBps: own.targetMarginBps, costsMarked: true } : quote;
+}
+
+/** The saved quote with the figures it had when it was sent; its decisions stay. */
+const withSentFigures = (saved, sent) => ({
+  ...saved, ...sent, id: saved.id, status: saved.status, approvals: saved.approvals,
+});
 
 const decisionKey = (app) => [app.id, app.scopeHash, app.decidedAtIso, app.reviewerName].join('|');
 
@@ -225,7 +241,9 @@ export function createQuoteStore(options = {}) {
     }
     try {
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.map(markLostCosts) : [];
+      if (!Array.isArray(parsed)) return [];
+      const sent = readSentQuotes();
+      return parsed.map(markLostCosts).map((quote) => restoreCosts(quote, sent));
     } catch {
       return [];
     }
@@ -238,6 +256,23 @@ export function createQuoteStore(options = {}) {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * This browser's own version behind a link: the saved one or the copy kept when it was sent, whichever is newer.
+   * One without costs counts too when there is no other: a target typed into it is somebody's figure.
+   */
+  function findOwn(scopeHash) {
+    const same = (isCloudReady ? [] : readLocalQuotes()).filter((q) => q.scopeHash === scopeHash);
+    const sent = readSentQuotes().find((s) => s.scopeHash === scopeHash);
+    const saved = same.find(hasOwnCosts) || (sent ? undefined : same[0]);
+    if (!sent || (saved && saved.updatedAtIso >= sent.sentAtIso)) return saved && { quote: saved, atIso: saved.updatedAtIso };
+    return { quote: saved ? withSentFigures(saved, sent.quote) : sent.quote, atIso: sent.sentAtIso };
+  }
+
+  async function findStored(id) {
+    if (isCloudReady) return (await amplifyClient.models.Quote.get({ id: String(id) }))?.data || null;
+    return readLocalQuotes().find((q) => q.id === id && q.updatedAtIso) || null;
   }
 
   function writeLocalQuotes(quotes) {
@@ -295,6 +330,7 @@ export function createQuoteStore(options = {}) {
         subtotalCents: computed.netRevenueCents,
         totalCents: computed.totalCents,
         grossMarginBps: computed.costsKnown ? computed.grossMarginBps : null,
+        costsMarked: true,
         updatedAtIso: new Date().toISOString(),
         approvals: Array.isArray(quote.approvals) ? deepClone(quote.approvals) : [],
       };
@@ -363,18 +399,54 @@ export function createQuoteStore(options = {}) {
       }
     },
 
-    /** The studio's own quote behind a link, costs included: the saved one, else the copy kept when it was sent. */
+    /** The studio's own quote behind a link, costs included, as it was when the link was made. */
     async getOwnQuote(sharedQuote) {
-      const scopeHash = await computeScopeHash(sharedQuote);
-      const own = (isCloudReady ? [] : readLocalQuotes()).find((q) => q.scopeHash === scopeHash && hasOwnCosts(q))
-        || readSentQuotes().find((s) => s.scopeHash === scopeHash)?.quote;
-      return own ? deepClone(own) : null;
+      const own = findOwn(await computeScopeHash(sharedQuote));
+      return own ? deepClone(own.quote) : null;
+    },
+
+    /** The same quote as the studio has it now: what leaving the link goes back to. */
+    async getLatestOwnQuote(sharedQuote) {
+      const own = findOwn(await computeScopeHash(sharedQuote));
+      if (!own) return null;
+      const stored = await findStored(own.quote.id);
+      return deepClone(!isCloudReady && stored && stored.updatedAtIso > own.atIso ? stored : own.quote);
+    },
+
+    /**
+     * Where figures changed on an open link belong: in the studio's quote while that is still what the
+     * link shows, else in a quote of their own, so that neither a newer price nor the costs are overwritten.
+     */
+    async placeLinkEdit(linkQuote, edited, stored) {
+      const there = stored === undefined ? await findStored(edited.id) : stored;
+      const keepsCosts = hasOwnCosts(edited) || !(isCloudReady || (there && hasOwnCosts(there)));
+      if (there && !(there.scopeHash === await computeScopeHash(linkQuote) && keepsCosts)) {
+        return { ...deepClone(edited), id: `${linkQuote.id}-${Date.now().toString(36)}` };
+      }
+      const known = there?.approvals || [];
+      const keys = new Set(readDecisions({ approvals: known }).map(decisionKey));
+      const fresh = (edited.approvals || []).filter((d) => !keys.has(decisionKey(d)));
+      return deepClone({ ...edited, status: there?.status || edited.status, approvals: [...known, ...fresh] });
+    },
+
+    /** Save figures changed on an open link, together with the decisions the link brought. */
+    async keepLinkEdit(linkQuote, edited) {
+      const there = await findStored(linkQuote.id);
+      // A copy without costs is replaced when a link is taken in. If it was changed since, it stays.
+      const changedCopy = !isCloudReady && there && !hasOwnCosts(there)
+        && there.scopeHash !== await computeScopeHash(linkQuote);
+      const taken = changedCopy ? there : (await this.takeInSharedQuote(linkQuote)).quote;
+      const placed = await this.placeLinkEdit(linkQuote, { ...edited, id: taken.id }, isCloudReady ? there : taken);
+      const latest = placed.approvals[placed.approvals.length - 1];
+      if (latest && latest.scopeHash === await computeScopeHash(placed)) placed.status = latest.decision;
+      return { quote: await this.saveQuote(placed), beside: placed.id !== taken.id };
     },
 
     /**
      * Take in a quote that came through a link. A quote of the studio's own gets the new
      * decisions and nothing else; only a quote this browser does not have is saved as a new one.
-     * @returns {Promise<{ quote: object, added: number, kept: boolean }>}
+     * Figures typed after the last save and sent with the link are the studio's newest: they are kept too (`asSent`).
+     * @returns {Promise<{ quote: object, added: number, kept: boolean, asSent?: boolean }>}
      */
     async takeInSharedQuote(sharedQuote) {
       const decisions = readDecisions(sharedQuote);
@@ -405,15 +477,26 @@ export function createQuoteStore(options = {}) {
       const sent = readSentQuotes().find((s) => s.scopeHash === scopeHash);
       let mine = saved.find((q) => q.scopeHash === scopeHash) || saved[0];
       // Sent after the last save: the answer belongs to what was sent, and the saved one stays as it is.
-      if (mine && mine.scopeHash !== scopeHash && sent && sent.sentAtIso > mine.updatedAtIso) mine = undefined;
+      const sentLater = Boolean(mine && sent && sent.sentAtIso > mine.updatedAtIso);
+      if (sentLater && mine.scopeHash !== scopeHash) mine = undefined;
+      let asSent = false;
+      if (sentLater && mine) {
+        const newer = withSentFigures(mine, sent.quote);
+        asSent = JSON.stringify(newer) !== JSON.stringify(mine);
+        mine = newer;
+      }
 
       let base = mine || sent?.quote || incoming;
       const known = new Set(readDecisions(mine || sent?.quote || {}).map(decisionKey));
       const fresh = decisions.filter((d) => !known.has(decisionKey(d)));
       if (mine && fresh.length === 0) {
-        if (hasOwnCosts(mine)) return { quote: deepClone(mine), added: 0, kept: true };
-        base = { ...incoming, id: mine.id, approvals: mine.approvals };
-      } else if (base !== incoming) {
+        if (hasOwnCosts(mine) || mine.scopeHash === scopeHash) return { quote: asSent ? await this.saveQuote(mine) : deepClone(mine), added: 0, kept: true, asSent };
+        // A revised quote. What is saved here may have been changed since the last one, so both are kept.
+        const taken = quotes.some((q) => q.id === otherId);
+        const revised = { ...incoming, id: taken ? `${incoming.id}-${Date.now().toString(36)}` : otherId };
+        return { quote: await this.saveQuote(revised), added: 0, kept: false };
+      }
+      if (base !== incoming) {
         base = {
           ...base,
           approvals: [...(base.approvals || []), ...fresh.map((d) => ({ ...d, quoteId: String(base.id) }))],
@@ -426,10 +509,10 @@ export function createQuoteStore(options = {}) {
       if (latest && latest.scopeHash === await computeScopeHash(base)) {
         base = { ...base, status: latest.decision };
       }
-      return { quote: await this.saveQuote(base), added: fresh.length, kept: base !== incoming && Boolean(mine || sent) };
+      return { quote: await this.saveQuote(base), added: fresh.length, kept: base !== incoming && Boolean(mine || sent), asSent };
     },
 
-    async recordApproval(quote, decisionInput, { shared = false } = {}) {
+    async recordApproval(quote, decisionInput, { shared = false, editedFrom = null } = {}) {
       const decision = decisionInput.decision === 'CHANGES_REQUESTED' ? 'CHANGES_REQUESTED' : 'APPROVED';
       const reviewerName = String(decisionInput.reviewerName || '').trim();
       if (!reviewerName) {
@@ -448,7 +531,7 @@ export function createQuoteStore(options = {}) {
         decidedAtIso: decisionInput.decidedAtIso || new Date().toISOString(),
       };
 
-      if (!shared && isCloudReady && amplifyClient.models.ApprovalRecord) {
+      if (!shared && !editedFrom && isCloudReady && amplifyClient.models.ApprovalRecord) {
         const quoteOwner = quote.owner ? String(quote.owner).trim() : '';
         await amplifyClient.models.ApprovalRecord.create(
           toCloudApprovalInput(approvalRecord, quoteOwner),
@@ -460,6 +543,9 @@ export function createQuoteStore(options = {}) {
         status: decision,
         approvals: [...(Array.isArray(quote.approvals) ? deepClone(quote.approvals) : []), approvalRecord],
       };
+      if (editedFrom) {
+        return { quote: (await this.keepLinkEdit(editedFrom, nextQuote)).quote, approval: approvalRecord };
+      }
       if (shared) {
         await this.takeInSharedQuote(nextQuote);
         return { quote: nextQuote, approval: approvalRecord };
