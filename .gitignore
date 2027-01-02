@@ -4,3 +4,14 @@ dist/
 .npm/
 /amplify_outputs.json
 .DS_Store
+
+# Local secrets and key material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+private/
